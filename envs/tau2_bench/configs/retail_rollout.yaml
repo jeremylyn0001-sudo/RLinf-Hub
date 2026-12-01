@@ -1,0 +1,51 @@
+defaults:
+  - retail_worker@tools.retail
+  - _self_
+
+hydra:
+  output_subdir: null
+  run:
+    dir: .
+
+cluster:
+  num_nodes: 1
+  component_placement: {}
+
+runner:
+  task_type: reasoning_eval
+  seq_length: 8192
+
+agentloop:
+  print_outputs: false
+  is_dynamic_rollout_batch: true
+
+task:
+  language: en
+  task_id: "34"
+  seed: 42
+
+algorithm:
+  sampling_params:
+    do_sample: false
+    max_new_tokens: 256
+
+rollout:
+  rollout_backend: sglang
+  tensor_parallel_size: 1
+  pipeline_parallel_size: 1
+  model:
+    model_path: ${oc.env:RETAIL_MODEL_PATH}
+    precision: bf16
+    trust_remote_code: false
+  gpu_memory_utilization: 0.75
+  enforce_eager: true
+  detokenize: false
+  return_logprobs: false
+  max_running_requests: 8
+  cuda_graph_max_bs: 8
+  sglang:
+    backend_type: engine
+    attention_backend: triton
+    use_torch_compile: false
+    torch_compile_max_bs: 8
+    decode_log_interval: 1000
