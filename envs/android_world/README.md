@@ -249,7 +249,11 @@ result = sample_trajectory(
 )
 ```
 
-The emulator streams RGB frames. The sampler reads the stream before MP4 compression. It waits for the main screen content to stay stable for 0.6 s and waits at least 0.9 s after an action, or 2 s if the screen looks unchanged. Two fresh device reads must agree with the selected pixels and with each other’s controls and windows. A stale reply can trigger a new decision within the replan budget. The sampler never retries a dispatched action.
+The model chooses the target, coordinates, next action and final report. The collector dispatches each authorized decision once. A fresh response can target a previously used control, for example to enter a repeated digit or turn a switch back off. The audit records the prior touch. A reused response ID, lost acknowledgment or stale input stops the cold collector. It never substitutes another coordinate or retries an uncertain action.
+
+The live sampler compares the uncompressed RGB stream. By default, it requires 1.2 s of unchanged pixels. On a window change it also waits at least 8 s between observing the new window context and confirming it again. These are tunable delays for a slow emulator. The 30 s search allows up to 3 additional seconds to finish a second read if the first effect was confirmed in time. The sampler checks both screenshots, accessibility trees, controls and effect readings. A continuously changing screen can time out. A label and a passive switch must share a unique clickable row to qualify for sibling evidence. The switch center is inspected in the tree only. The device receives the original tap.
+
+The conditional Wi-Fi verifier checks that the observed switch history explains the final service state from the initial off state. Its current labels cover English AOSP Settings. A verified wrong completion can receive zero. Unresolved evidence leaves the episode unscored. An episode with a score still needs an archived initial fingerprint, matching generation records and a complete comparable group for export. Diagnostic recordings do not establish model accuracy. On Windows, the intent file is flushed but directory fsync is unavailable. After a crash, quarantine the interrupted run.
 
 Each episode saves `screen.mp4`, `events.jsonl`, numbered PNG inputs and text prompts. Keep the directory private. To replay a collection arranged as `collection/group/episode`, run the following command with the same `PYTHONPATH` as the tests.
 

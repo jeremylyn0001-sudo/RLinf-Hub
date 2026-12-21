@@ -409,7 +409,11 @@ class _Episode:
                 self.session.log(
                     "stale", frame=self.session.requests - 1, reason=str(exc)
                 )
-                if isinstance(exc, PixelMismatch) and self.policy.pixel_rechecks:
+                if (
+                    isinstance(exc, PixelMismatch)
+                    and self.policy.pixel_rechecks
+                    and not getattr(self.session, "requires_initial_file", False)
+                ):
                     turn = self.steps[-1]
                     live = self.session.recover_click(
                         size, turn.observation, turn.action
@@ -521,8 +525,6 @@ def sample_trajectory(
                 episode.record(action=action)
                 if isinstance(session, VideoSession):
                     session.records[-1]["proposed"] = action.as_dict()
-                    episode.stage = "repeat_check"
-                    session.check_repeat(action, state)
                 before = episode.check_freshness(size)
                 if before is None:
                     state = episode.settle(size)
@@ -599,7 +601,6 @@ def sample_trajectory(
         for note in getattr(exc, "__notes__", ()):
             detail += f"; {note}"
         failure_label = {
-            "repeat_check": "repeat_intercepted",
             "terminal_consistency": "sampling_drift",
             "settle": "unconfirmed_effect",
             "verification": "inconsistent_verification",

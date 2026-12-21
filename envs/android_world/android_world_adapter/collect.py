@@ -130,7 +130,7 @@ def collect_group(
         max_steps=12,
         codec=JsonActionCodec(normalized=True),
         constrained=True,
-        policy=ObservationPolicy(effect=_probe, max_replans=1),
+        policy=ObservationPolicy(effect=_probe, max_replans=0),
         allowed_apps=apps,
         scenario=scenario,
         verify=_verify,
