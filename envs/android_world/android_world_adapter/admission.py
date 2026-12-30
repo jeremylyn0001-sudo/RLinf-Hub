@@ -738,6 +738,10 @@ def seal_episode(session, result, goal):
         reasons.add("initial_evidence_mismatch")
     events = read_events(root) if "events.jsonl" in files else []
     evidence = Evidence(events)
+    if getattr(session, "audit_handoffs", None) and not session.audit_handoffs(
+        events, records
+    ):
+        reasons.add("incomplete_evidence")
     checks = _EpisodeChecks(root, records, evidence, files, session.video.pixel_changes)
     kinds = evidence.by_kind
     editor = (

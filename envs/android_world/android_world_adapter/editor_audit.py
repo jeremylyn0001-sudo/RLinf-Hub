@@ -31,7 +31,7 @@ from .admission import (
     recording_covers,
 )
 from .interaction import EDITOR_PREFIX, EditorView, execute
-from .observations import decoded_frames, indexed, parse_forest, read_events
+from .observations import indexed, observation_frames, parse_forest, read_events
 from .sampling import Action, parse_json
 
 
@@ -200,7 +200,7 @@ def _stream(root, intervals):
     pending = iter(intervals)
     window = next(pending)
     last = end = -1
-    for pts, rgb in decoded_frames(root / "screen.mp4", lossless=True):
+    for pts, rgb in observation_frames(root / "screen.mp4", lossless=True):
         last = pts
         if window and pts >= int(window[0] * 1e6):
             start, stop, raw, box = window

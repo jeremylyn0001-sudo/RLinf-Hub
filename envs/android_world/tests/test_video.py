@@ -241,3 +241,33 @@ def test_lossless_editor_replay_checks_all_intervening_frames(tmp_path):
     (tmp_path / "screen.rgb.sha256").write_bytes(bytes(32))
     with pytest.raises(ValueError):
         _stream(tmp_path, [window, final])
+
+
+def test_application_view_replays_from_raw_surfaces(monkeypatch, tmp_path):
+    import json
+
+    from android_world_adapter import observations
+
+    surface = (
+        "mAppBounds=Rect(0, 1 - 4, 5)\n"
+        "InsetsSource type=ITYPE_STATUS_BAR frame=[0,0][4,1] visible=true\n"
+        "InsetsSource type=ITYPE_NAVIGATION_BAR frame=[0,5][4,6] visible=true"
+    )
+    raw = np.ones((6, 4, 3), dtype=np.uint8)
+    path = tmp_path / "screen.mp4"
+    monkeypatch.setattr(observations, "decoded_frames", lambda *a, **kw: [(0, raw)])
+
+    def replay(last):
+        events = [{"event": "record_start", "surface": surface}, last]
+        (tmp_path / "events.jsonl").write_text("\n".join(map(json.dumps, events)))
+        return next(iter(observations.observation_frames(path, lossless=True)))[1]
+
+    view = replay({"event": "tree", "surface": surface})
+    assert raw.all() and view[1:5].all() and not view[[0, 5]].any()
+    for invalid in (
+        None,
+        surface.replace("true", "false"),
+        surface.replace("4, 5", "4, 4"),
+    ):
+        with pytest.raises(ValueError):
+            replay({"event": "tree", "surface": invalid})

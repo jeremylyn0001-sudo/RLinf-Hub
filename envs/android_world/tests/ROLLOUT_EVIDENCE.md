@@ -133,3 +133,32 @@ A subsequent media update confirmed the probe was still active.
 
 The forced second writer tests a possible failure mode. It gives no estimate
 of spontaneous interference. Keep these traces outside training admission.
+
+## Touch delivery in the 24-step replay
+
+Use `callback_evidence.window` on two ordered Android 13 input-window dumps
+at the tap coordinate. Require the same channel, PID and UID on both reads.
+Append the independently resolved process package to that tuple for
+`delivery(trace, history, owner, x, y)`. Use one tap per trace. This diagnostic
+joins the full channel name (including non-activity windows) to the closed
+DOWN/UP pair and checks the receiving PID. Pass the returned index to
+`callback_id` separately. Window delivery alone proves neither a widget
+callback nor responsibility for a persistent write. No training code calls
+these new helpers.
+
+Local snapshot replay of 11 previously blocked steps, without inference:
+
+| Target | Delivered | Matching callback | Stable viewport | Safe continuation |
+| --- | ---: | ---: | ---: | ---: |
+| Keyboard | 7/7 | 0/7 | 7/7 | 0/7 |
+| Dialog confirmation | 3/3 | 3/3 | 3/3 | 0/3 |
+| Dial | 1/1 | 0/1 | 1/1 | 0/1 |
+
+The keyboard tree lacked a resolvable key. Dialog confirmations changed the
+protected alarm reading, but no independent write witness tied the change
+to the input. The local alarm time differed from the original recording.
+The dial changed views without a matching callback. All remained isolated.
+Swapping histories across trials (110 checks) and callback streams (40 checks)
+produced no false joins. These are step diagnostics with approximate prefix
+timing. They do not estimate full-trajectory retention or contamination among
+accepted samples. Raw device records stay local.

@@ -33,6 +33,8 @@ from .sampling import InferenceBackend
 from .trajectory import JsonActionCodec, ObservationPolicy, TrajectoryResult
 from .video import Selection
 
+MAX_DECISIONS = 24
+
 
 def _witness(s):
     record = reset_witness(s)
@@ -237,6 +239,7 @@ def collect_group(
     }
     plan = {
         "requested": size,
+        "max_steps": MAX_DECISIONS,
         "snapshot": snapshot,
         "retry_environment": retry_environment,
     }
@@ -316,7 +319,7 @@ def collect_group(
             continue_after_failure=experiment or (snapshot and budget is None),
             budget=budget,
             replacement=make if retry_environment else None,
-            max_steps=12,
+            max_steps=MAX_DECISIONS,
             codec=collection_codec(
                 experimental_actions=experimental_actions,
                 structured_editor=structured_editor,

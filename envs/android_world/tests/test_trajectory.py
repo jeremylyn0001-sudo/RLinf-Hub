@@ -1036,11 +1036,17 @@ def test_experiment_records_all_startup_errors(monkeypatch, tmp_path):
         )
         raise TimeoutError("fixture unavailable")
 
+    def capture_budget(*args, **kwargs):
+        assert kwargs["max_steps"] == collect.MAX_DECISIONS == 24
+        return sample_group(*args, **kwargs)
+
+    monkeypatch.setattr(collect, "sample_group", capture_budget)
     monkeypatch.setattr(collect, "ColdVideoSession", offline)
     folder = tmp_path / "out"
     result = collect_offline(tmp_path, "timer", size=8, experiment=True)
     assert starts == [(str(i + 1), 6000 + 2 * i, 9127) for i in range(8)]
     ledger = json.loads((folder / "experiment.json").read_text())
+    assert ledger["max_steps"] == collect.MAX_DECISIONS
     assert [r["position"] for r in ledger["slots"]] == list(range(1, 9))
     assert not result.trainable and not ledger["trainable"]
     assert all(

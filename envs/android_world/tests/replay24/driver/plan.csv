@@ -1,0 +1,8 @@
+task,name,goal,size,group,first_seed_index,seed,max_steps,attempt_cap,retry_cap
+k0,east,"Locate Bus-32.txt, Rail-57.txt. Leave the screen showing all these labels. Do not change any saved data or settings.",4,1,0,9127,24,8,1
+k1,west,"Locate Meal-11.txt, Room-88.txt. Leave the screen showing all these labels. Do not change any saved data or settings.",4,1,0,9127,24,8,1
+k2,clock,Locate 00h 00m 00s. Leave the screen showing all these labels. Do not change any saved data or settings.,4,1,0,9127,24,8,1
+k3,worker_tabs2,Locate Add city. Leave the screen showing all these labels. Do not change any saved data or settings.,4,1,0,9127,24,8,1
+k4,display,"Locate 1 minute, 30 minutes. Leave the screen showing all these labels. Do not change any saved data or settings.",4,1,0,9127,24,8,1
+k5,network,Locate Notify for public networks. Leave the screen showing all these labels. Do not change any saved data or settings.,4,1,0,9127,24,8,1
+k6,contacts,"Locate Search contacts, Shadow. Leave the screen showing all these labels. Do not change any saved data or settings.",4,1,0,9127,24,8,1

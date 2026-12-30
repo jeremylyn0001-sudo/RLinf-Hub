@@ -254,7 +254,7 @@ def recording_covers(
                 if post := record.get("post"):
                     images.setdefault(int(post["pts"] * 1e6), []).append(post["image"])
         previous = None
-        for stamp, rgb in decoded_frames(path, lossless=lossless):
+        for stamp, rgb in observation_frames(path, lossless=lossless):
             if lossless and changes is not None:
                 if previous is not None and not np.array_equal(previous, rgb):
                     changes.append(stamp / 1e6)
@@ -278,3 +278,57 @@ def recording_covers(
     ):
         return False
     return not required and not images
+
+
+def app_bounds(surface):
+    """Require agreement between app configuration and both visible system bars."""
+    import re
+
+    (box,) = set(re.findall(r"mAppBounds=Rect\((\d+), (\d+) - (\d+), (\d+)\)", surface))
+    left, top, width, bottom = map(int, box)
+
+    def bar(kind):
+        (coords,) = set(
+            re.findall(
+                rf"InsetsSource type=ITYPE_{kind}_BAR frame=\[(\d+),(\d+)\]\[(\d+),(\d+)\] visible=true",
+                surface,
+            )
+        )
+        return tuple(map(int, coords))
+
+    nav = bar("NAVIGATION")
+    if (
+        left
+        or not 0 < top < bottom < nav[3]
+        or nav[:3] != (0, bottom, width)
+        or bar("STATUS") != (0, 0, width, top)
+    ):
+        raise ValueError("Unverified application surfaces")
+    return width, nav[3], top, bottom
+
+
+def application_pixels(rgb, bounds):
+    if bounds is None:
+        return rgb
+    width, height, top, bottom = bounds
+    if rgb.shape != (height, width, 3):
+        raise ValueError("Display geometry changed")
+    image = rgb.copy()
+    image[:top] = image[bottom:] = 0
+    return image
+
+
+def observation_frames(path, *, lossless):
+    """Replay the model view only after hashing each original RGB frame."""
+    bounds = None
+    if (path.parent / "events.jsonl").is_file():
+        events = read_events(path.parent)
+        samples = [
+            e.get("surface") for e in events if e["event"] in ("record_start", "tree")
+        ]
+        if any(s is not None for s in samples):
+            if not lossless or not all(samples):
+                raise ValueError("Incomplete surface history")
+            (bounds,) = {app_bounds(s) for s in samples}
+    for stamp, rgb in decoded_frames(path, lossless=lossless):
+        yield stamp, application_pixels(rgb, bounds)
