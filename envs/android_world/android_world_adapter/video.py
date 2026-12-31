@@ -34,7 +34,7 @@ import numpy as np
 from .action_region import Rule, delta, point, select
 from .admission import Effect, claim, digest, encode, input_record
 from .click_target import resolve_click
-from .observations import same_context, same_controls
+from .observations import app_bounds, application_pixels, same_context, same_controls
 from .sampling import PassiveControlDrift, PixelMismatch, normalized_point
 from .session import AndroidWorldSession, SessionFailure
 from .touch import TOUCH, owner_at, previous_touch
@@ -133,6 +133,7 @@ def retain_frame(history, stamp, image):
 class EmulatorVideo:
     """One reader per episode. Only the latest full RGB frame stays in memory."""
 
+    bounds = None
     lossless = False
 
     def __init__(self, directory, port):
@@ -270,7 +271,7 @@ class EmulatorVideo:
                     }
                 )
                 rgb = np.frombuffer(msg.image, np.uint8).reshape(h, w, 3)
-                self._publish(now, rgb)
+                self._publish(now, application_pixels(rgb, self.bounds))
                 write(rgb, pts)
                 last = pts
         except grpc.RpcError:
@@ -376,8 +377,12 @@ class VideoSession(AndroidWorldSession):
                 import fcntl
 
                 fcntl.flock(self._lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            surface = {}
+            if getattr(self, "read_surface", None):
+                surface["surface"] = self.read_surface()
+                self.video.bounds = app_bounds(surface["surface"])
             self.video.start()
-            self.log("record_start", host_ns=time.time_ns(), pts_origin=0)
+            self.log("record_start", host_ns=time.time_ns(), pts_origin=0, **surface)
         except Exception:
             self.close()
             raise
@@ -411,6 +416,14 @@ class VideoSession(AndroidWorldSession):
         from google.protobuf.json_format import MessageToDict
 
         end = time.perf_counter()
+        surface = {}
+        if getattr(self.video, "bounds", None) is not None:
+            surface["surface"] = self.read_surface()
+            if app_bounds(surface["surface"]) != self.video.bounds:
+                raise ValueError("Application bounds changed")
+            state = replace(
+                state, pixels=application_pixels(state.pixels, self.video.bounds)
+            )
         if phase == "pre_dispatch" and self.request_start is not None:
             self._check_forests.append(state.forest)
             if self.experimental_recheck:
@@ -431,6 +444,7 @@ class VideoSession(AndroidWorldSession):
             begin=begin - self.video.origin,
             end=end - self.video.origin,
             video_pts=pts,
+            **surface,
         )
         return state
 
@@ -1071,6 +1085,8 @@ class VideoSession(AndroidWorldSession):
         window_sample = None
         window_since = None
         bound_at = 0.0
+        pending = None
+        shifted = False
         while time.perf_counter() < deadline:
             # Only change the model representation between decisions. Binding a
             # different field restarts the same quiet interval for the new view.
@@ -1116,7 +1132,16 @@ class VideoSession(AndroidWorldSession):
                 ):
                     time.sleep(0.08)
                     continue
-            state = self.refresh()
+            # A visual-only mismatch can slide A/B to B/C once. B must still
+            # cover the selected timestamp after the ordinary quiet/region checks.
+            if pending is not None:
+                state, tree, stamp = pending
+                pending = None
+                if stamp != ts:
+                    continue
+                self.last_tree = tree
+            else:
+                state = self.refresh()
             _validate(state, size)
             # Never bind old controls to a different image or replay input.
             if (
@@ -1170,11 +1195,19 @@ class VideoSession(AndroidWorldSession):
             time.sleep(0.16)
             latest = self.refresh()
             _validate(latest, size)
-            if (
-                not self._editor_matches(latest)
-                or not same_controls(state, latest, policy.ready)
-                or not video.same_pixels(rgb, latest.pixels)
+            if not self._editor_matches(latest) or not same_controls(
+                state, latest, policy.ready
             ):
+                continue
+            if not video.same_pixels(rgb, latest.pixels):
+                if effect and not shifted and getattr(self, "allow_shift", None):
+                    with video.cv:
+                        stamp, image, _ = video.latest
+                    if video.same_pixels(image, latest.pixels) and self.allow_shift(
+                        first_tree, self.last_tree
+                    ):
+                        shifted = True
+                        pending = latest, self.last_tree, stamp
                 continue
             if (
                 self._probe(policy, action, before, latest) != effect

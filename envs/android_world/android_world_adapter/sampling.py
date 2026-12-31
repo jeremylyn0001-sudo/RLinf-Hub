@@ -484,7 +484,9 @@ def _live_state(session: AndroidWorldSession, size: tuple[int, int]) -> "State":
         ) from exc
     _validate(state, current_size)
     if hasattr(type(session), "capture_state"):
-        session.capture_state(state, begin, "pre_dispatch")
+        captured = session.capture_state(state, begin, "pre_dispatch")
+        if captured is not None:
+            return captured
     return state
 
 

@@ -241,6 +241,7 @@ def sample_group(
     continue_after_failure: bool = False,
     replacement: Callable[[int], AndroidWorldSession] | None = None,
     budget: TrainingBudget | None = None,
+    experiment_cap: int | None = None,
 ) -> GroupResult:
     """Compare a fixed group. Only explicit environment faults permit one replacement.
 
@@ -263,6 +264,13 @@ def sample_group(
         raise ValueError(
             "Training requires early stopping and enough attempts for a full group"
         )
+    if experiment_cap is not None and (
+        budget is not None
+        or not continue_after_failure
+        or type(experiment_cap) is not int
+        or experiment_cap < group_size
+    ):
+        raise ValueError("Invalid experimental attempt limit")
     episodes = []
     start = failure = None
     seen = budget.seen_request_ids if budget is not None else set()
@@ -300,6 +308,8 @@ def sample_group(
             start = result.steps[0]
         # Reserve one attempt for each position still to come.
         spare = budget is None or budget.remaining > group_size - position
+        if experiment_cap is not None:
+            spare = group_size + len(replaced) < experiment_cap
         if replacement is not None and spare and replaceable(result):
             replaced.append((position, result))
             result = attempt(replacement, position, result)

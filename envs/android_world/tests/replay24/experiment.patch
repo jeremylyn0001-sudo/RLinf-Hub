@@ -1,0 +1,65 @@
+--- a/code/android_world_adapter/sampling.py
++++ b/code/android_world_adapter/sampling.py
+@@ -519,10 +519,12 @@
+         elif action is not None and action.type == "navigate_home":
+             return state, check
+         if action is not None and action.type in _POINT:
+-            original = resolve_click(expected.forest, action.x, action.y)
+-            if original is None or original != resolve_click(
+-                state.forest, action.x, action.y
+-            ):
++            def target(forest):
++                if hasattr(type(session), "experimental_target"):
++                    return session.experimental_target(forest, action)
++                return resolve_click(forest, action.x, action.y)
++            original = target(expected.forest)
++            if original is None or original != target(state.forest):
+                 raise StaleObservation("Unresolved or changed touch target")
+         if state.ui_elements != expected.ui_elements:
+             # Classify only the first read. Never ignore a prior pixel conflict.
+--- a/code/android_world_adapter/touch.py
++++ b/code/android_world_adapter/touch.py
+@@ -61,10 +61,10 @@
+     return nodes
+
+
+-def owner_at(forest: Any, action: Action) -> Owner | None:
++def owner_at(forest: Any, action: Action, resolver=None) -> Owner | None:
+     if action.type not in TOUCH:
+         return None
+-    target = resolve_click(forest, action.x, action.y)
++    target = resolver(forest, action) if resolver else resolve_click(forest, action.x, action.y)
+     if target is None or not (nodes := _control_nodes(forest, target)):
+         return None
+     owner = nodes[target.owner]
+--- a/code/android_world_adapter/video.py
++++ b/code/android_world_adapter/video.py
+@@ -594,7 +594,7 @@
+                     "No verified application component for requested app"
+                 )
+             record["component"] = component
+-        owner = owner_at(before.forest, action)
++        owner = owner_at(before.forest, action, getattr(self, "experimental_target", None))
+         if action.type in TOUCH and not owner:
+             raise RuntimeError("Unresolved control at dispatch")
+         if owner:
+@@ -691,7 +691,7 @@
+             raise RuntimeError("Missing or mismatched dispatch permit")
+         record = self.records[-1]
+         if armed.type in TOUCH:
+-            owner = owner_at(self._validated.forest, armed)
++            owner = owner_at(self._validated.forest, armed, getattr(self, "experimental_target", None))
+             if not owner or asdict(owner) != record["owner"]:
+                 raise RuntimeError("Control changed after validation")
+             # A new decision can intentionally target the same control. Record
+--- a/code/android_world_adapter/trajectory.py
++++ b/code/android_world_adapter/trajectory.py
+@@ -173,7 +173,7 @@
+             'Reply with one JSON object with a "type" and only its arguments. '
+             f"{touches} with x and y ({units}, origin top left). "
+             f"{extra}{apps}navigate_back, navigate_home, {enter}or wait. "
+-            'Verify success before reporting {"type":"completed"}. '
++            'Report completed only if every requested label is simultaneously visible in the current screenshot. A related page or partial match is insufficient. If any label is missing, continue toward the goal while respecting the constraints. '
+             'Report {"type":"unavailable"} only if the goal cannot be achieved '
+             "under the task constraints, not for a recoverable obstacle."
+         )

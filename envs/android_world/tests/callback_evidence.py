@@ -39,8 +39,8 @@ def trace_index(text):
     return queued, received, closed
 
 
-def callback_id(index, history, owner, a, records):
-    """Join one tap to its UP callback. Ambiguous or incomplete joins stay empty."""
+def _tap_pair(index, history, owner, a):
+    """Find one closed DOWN/UP pair for this tap."""
     if not owner or a["command"] != "tap":
         return None
     queued, received, closed = index
@@ -61,7 +61,7 @@ def callback_id(index, history, owner, a, records):
             for i, v in received.items()
             if len(v) == 1
             and v[0][1] == ns
-            and len(queued[i]) == 1
+            and len(queued.get(i, ())) == 1
             and queued[i][0][1] == pkg
             and closed[v[0][0], i] == 1
         ]
@@ -69,7 +69,15 @@ def callback_id(index, history, owner, a, records):
             pairs.append((ns, received[ids[0]][0][0], *ids))
     if len(pairs) != 1:
         return None
-    ns, pid, *ids = pairs[0]
+    return pairs[0]
+
+
+def callback_id(index, history, owner, a, records):
+    """Require an independent matching widget callback."""
+    pair = _tap_pair(index, history, owner, a)
+    if not pair:
+        return None
+    ns, pid, *ids = pair
     matches = []
     for msg in records:
         event = msg["record"]
@@ -169,4 +177,50 @@ def navigation_message(events: list[dict], up_id: str) -> dict | None:
             return message
     except (KeyError, TypeError, ValueError):
         return None
+    return None
+
+
+def window(text, x, y):
+    for line in text.splitlines():
+        if "displayId=0," not in line or "touchableRegion=" not in line:
+            continue
+        if "inputConfig=" not in line:
+            return None
+        flags = line.split("inputConfig=")[1].split(",")[0]
+        if any(
+            k in flags
+            for k in ("SPY", "NOT_TOUCHABLE", "NO_INPUT_CHANNEL", "NOT_VISIBLE")
+        ):
+            continue
+        region = line.split("touchableRegion=")[1].split(", ownerPid")[0]
+        if region == "<empty>":
+            continue
+        boxes = re.findall(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", region)
+        if not boxes:
+            return None
+        if any(
+            l <= x < r and t <= y < b for l, t, r, b in (map(int, z) for z in boxes)
+        ):
+            owner = re.search(r"name='([^']+)'.*?ownerPid=(\d+).*?ownerUid=(\d+)", line)
+            if owner:
+                return owner[1], int(owner[2]), int(owner[3])
+            return None
+
+
+def delivery(trace, history, owner, x, y):
+    name, pid, _, package = owner
+    _, received, closed = trace_index(trace)
+    q = defaultdict(list)
+    for channel, uid in re.findall(
+        r"enqueueDispatchEntriesLocked\(inputChannel=(.+?) \(server\), id=(0x\w+)\)",
+        trace,
+    ):
+        if channel == name:
+            q[uid].append((name, package))
+    index = q, received, closed
+    pair = _tap_pair(
+        index, history, {"package": package}, {"command": "tap", "x": x, "y": y}
+    )
+    if pair and pair[1] == str(pid) and list(q) == list(pair[2:]):
+        return index, pair[-1]
     return None
