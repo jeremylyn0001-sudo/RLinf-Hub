@@ -18,7 +18,7 @@ class Monitor:
         )
         self.sessions = {}
 
-    def attach(self, pkg):
+    def attach(self, pkg, *, expected_pid=None, provider=False):
         pid = int(
             subprocess.check_output(
                 ["adb", "-s", "emulator-5556", "shell", "pidof", pkg],
@@ -26,7 +26,10 @@ class Monitor:
                 timeout=2,
             )
         )
-        if pid in self.sessions:
+        if expected_pid is not None and pid != expected_pid:
+            raise ValueError("Input process changed")
+        key = (pid, provider)
+        if key in self.sessions and not self.sessions[key][0].is_detached:
             return
         ready = threading.Event()
 
@@ -44,12 +47,14 @@ class Monitor:
                     ),
                     file=f,
                 )
-            if row.get("phase") == "ready" or "type" in row:
+            if row.get("phase") == "ready":
                 ready.set()
 
         session = self.device.attach(pid)
         source = (here / "view.js").read_text()
-        if getattr(self, "window_probe", False):
+        if provider:
+            source = (here / "provider_probe.js").read_text()
+        elif getattr(self, "window_probe", False):
             source = source.replace(
                 "    const A=Java.use",
                 (here / "window_probe.js").read_text() + "    const A=Java.use",
@@ -64,10 +69,11 @@ class Monitor:
             )
         script = session.create_script(source)
         script.on("message", message)
-        self.sessions[pid] = (session, script)
         script.load()
         if not ready.wait(15):
-            print("no probe ready", pid)
+            session.detach()
+            raise RuntimeError("No probe ready")
+        self.sessions[key] = (session, script)
 
     def close(self):
         for session, _ in self.sessions.values():

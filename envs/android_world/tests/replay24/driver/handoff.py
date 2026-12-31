@@ -2,12 +2,14 @@
 
 import json
 
+from attribution import responsibility
+from continuation import delivered, linked
+from route import focus, route, uninterrupted
+from window_owner import linked_window, owned, owners
+
 from android_world_adapter.admission import Effect, digest, encode
 from android_world_adapter.click_target import resolve_click
-from continuation import linked
-from route import focus, route, uninterrupted
 from tests.callback_evidence import trace_index
-from window_owner import linked_window, owned, owners
 
 
 def current():
@@ -41,9 +43,10 @@ def continuous(packet):
     return uninterrupted(packet["src"], packet["dst"], packet["rows"], packet["log"])
 
 
-def audit(events, records):
+def audit(events, records, *, require_touch=False):
     try:
         used = set()
+        deliveries = set()
         reads = {e["tree"]: e for e in events if e["event"] == "handoff_read"}
         for rec in records:
             if not rec.get("post") or not any(
@@ -61,6 +64,22 @@ def audit(events, records):
                 or a["dst"] != b["dst"]
             ):
                 return False
+            if require_touch:
+                ids = set()
+                for entry in (a, b):
+                    evidence = entry["data"]
+                    if (
+                        evidence["id"] != key
+                        or evidence["calls"] != rec["calls"]
+                        or evidence["owner"] != rec["owner"]
+                        or entry["writes"]
+                        or not rec.get("receipt")
+                    ):
+                        return False
+                    ids.add(delivered(evidence))
+                if len(ids) != 1 or None in ids or ids & deliveries:
+                    return False
+                deliveries.update(ids)
             shifts = [
                 e for e in events if e["event"] == "shift_pair" and e["key"] == key
             ]
@@ -111,7 +130,24 @@ def audit(events, records):
 
 
 class Handoff:
-    audit_handoffs = staticmethod(audit)
+    def audit_handoffs(self, events, records):
+        return audit(events, records, require_touch=self.system_touch)
+
+    def unchanged(self):
+        return bool(
+            self._prior
+            and self.post
+            and self.post[0]
+            and self.post[-1]
+            and responsibility(
+                self._prior["facts"],
+                self.post[0]["facts"],
+                self.post[-1]["facts"],
+                self.records[-1]["action_id"],
+                self.writes,
+            )
+            == "unchanged"
+        )
 
     @staticmethod
     def read_surface():
@@ -126,6 +162,7 @@ class Handoff:
         from probe import adb
 
         if action.type == "click":
+            self.writes = []
             self.split = resolve_click(before.forest, action.x, action.y) is None
             self.before_wm = adb("shell", "dumpsys window windows")
             self.source = current()
@@ -157,9 +194,20 @@ class Handoff:
             (tap,) = [c for c in data["calls"] if c["actuation"]]
             start = data["origin"] + tap["sent"]
             with history.open() as stream:
-                rows = [
-                    x for x in map(json.loads, stream) if start <= x["t"] <= data["end"]
+                observed = [x for x in map(json.loads, stream) if start <= x["t"]]
+            rows = [x for x in observed if x["t"] <= data["end"]]
+            if self.system_touch:
+                # Binder PID and timing do not prove which action caused a write.
+                self.writes = [
+                    x["record"]
+                    for x in observed
+                    if x["record"].get("phase") in ("update", "applyBatch")
                 ]
+                packet["writes"] = self.writes
+                if self.writes:
+                    self.exclusions.add("unattributed_write")
+                if not delivered(data):
+                    self.exclusions.add("missing_touch_window")
             log = adb(
                 "shell",
                 "logcat -b events -d -v monotonic -s input_focus wm_create_activity am_anr am_crash",
@@ -167,7 +215,12 @@ class Handoff:
             packet.update(data=data, rows=rows, log=log)
             if dest != self.source:
                 packet["after"] = adb("shell", "dumpsys window windows")
-            if state and self._prior and self._prior["facts"] == state["facts"]:
+            if (
+                state
+                and self._prior
+                and self._prior["facts"] == state["facts"]
+                and not self.writes
+            ):
                 uid = confirmed(data, rows, self.source, dest, log, packet.get("after"))
         self.log("handoff_read", **packet)
         self.reads[tree] = uid, dest, state, "log" in packet and continuous(packet)

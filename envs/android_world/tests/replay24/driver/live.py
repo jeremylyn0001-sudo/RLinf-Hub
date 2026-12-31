@@ -1,6 +1,5 @@
 """Evaluation only. Real local inference under the unmodified PR's session lifecycle."""
 
-import csv
 import hashlib
 import json
 import os
@@ -11,19 +10,41 @@ import traceback
 from pathlib import Path
 from unittest.mock import patch
 
+from goals import BLOCKED, GOALS, facts
+from recipe import APPS, CODEC, ROWS, validate
+from shadow import EvidenceBranch
+
 from android_world_adapter import collect
 from android_world_adapter.device_evidence import reset_witness
 from android_world_adapter.grading import Finding
-from android_world_adapter.groups import TrainingBudget, sample_group
+from android_world_adapter.groups import sample_group
 from android_world_adapter.local_inference import LocalBackend
 from android_world_adapter.phone_tasks import _foreground, _resumed_package
 from android_world_adapter.snapshot import Snapshot
 from android_world_adapter.trajectory import ObservationPolicy
-from choice import bind_choice
-from goals import BLOCKED, GOALS, facts
-from shadow import EvidenceBranch
 from tests.rollout_evidence import windowed_effect
 
+validate()
+if not __debug__:
+    raise RuntimeError("Experiment requires assertions")
+if sys.argv[1:] == ["--check"]:
+    from inspect import signature
+
+    from android_world_adapter.touch import owner_at
+
+    if (
+        "resolver" not in signature(owner_at).parameters
+        or "experiment_cap" not in signature(sample_group).parameters
+    ):
+        raise RuntimeError("Stage the matching adapter and experiment patch first")
+    print("Loaded evidence branch and", len(ROWS), "task definitions")
+    raise SystemExit
+if (
+    len(sys.argv) not in (2, 3)
+    or sys.argv[1] not in GOALS
+    or (len(sys.argv) == 3 and sys.argv[2] != "--historical")
+):
+    raise ValueError("Expected a plan name and optional --historical")
 root = Path("/lab/out")
 root.mkdir()
 name = sys.argv[1]
@@ -107,17 +128,20 @@ exp = True
 from continuation import proof
 from handoff import observe
 
-effect = (
-    windowed_effect(collect._experimental_probe, replay_click=proof)
-    if exp
-    else windowed_effect(collect._probe, bind_choice=bind_choice)
+effect = windowed_effect(collect._experimental_probe, replay_click=proof)
+historical = "--historical" in sys.argv[2:]
+policy = ObservationPolicy(
+    effect=observe(effect),
+    max_replans=0 if historical else ObservationPolicy().max_replans,
 )
-policy = ObservationPolicy(effect=observe(effect), max_replans=0)
-codec = collect.collection_codec(experimental_actions=exp, structured_editor=exp)
+codec = CODEC
 params = {
     "observation": "application-v1",
     "handoff": True,
     "shift_budget": 1,
+    "max_replans": policy.max_replans,
+    "historical": historical,
+    "providers": [] if historical else os.environ.get("REPLAY_PROVIDERS", "").split(),
     "structured_editor": codec.structured_editor,
     "goal": MobileGoal().goal,
     "name": name,
@@ -187,23 +211,16 @@ def run():
             receipts, json.loads((receipts / "recipe.json").read_bytes())
         )
         base = root
-        seen = set()
-        for row in csv.DictReader(
-            Path(__file__).with_name("plan.csv").read_text().splitlines()
-        ):
+
+        for row in ROWS:
             if row["name"] != name:
                 continue
-            assert (
-                row["goal"] == params["goal"]
-                and int(row["max_steps"]) == params["max_steps"]
-            )
             size = int(row["size"])
             cap = int(row["attempt_cap"])
             root = base / f"g{size}-{row['group']}"
             root.mkdir()
             start = time.monotonic()
-            budget = TrainingBudget(cap)
-            budget.seen_request_ids = seen
+            retries = int(row["retry_cap"])
             ids = iter(range(1, size + 1))
 
             def make(position=None, *, ids=ids, root=root):
@@ -213,6 +230,8 @@ def run():
                 directory.mkdir()
                 print("SLOT", i, time.ctime(), flush=True)
                 b = EvidenceBranch(parent, root / str(i))
+                b.system_touch = not historical
+                b.providers = params["providers"]
                 b.video.lossless = True
                 b.experimental_recheck = True
                 b.resources.callback(after_read, b, i)
@@ -224,14 +243,14 @@ def run():
                 group_size=size,
                 scenario="unavailable" if name in BLOCKED else "available",
                 max_steps=collect.MAX_DECISIONS,
-                budget=None,
+                experiment_cap=cap,
                 continue_after_failure=True,
-                replacement=make,
+                replacement=make if retries else None,
                 codec=codec,
                 constrained=True,
                 policy=policy,
                 verify=verify,
-                allowed_apps=("markor", "contacts", "settings", "files"),
+                allowed_apps=APPS,
             )
             originals = dict(gr.replaced)
 
@@ -255,6 +274,7 @@ def run():
                 **params,
                 requested=size,
                 attempt_cap=cap,
+                retry_cap=retries,
                 remaining=cap - len(gr.episodes) - len(originals),
                 parent=parent.identity,
                 seconds=time.monotonic() - start,

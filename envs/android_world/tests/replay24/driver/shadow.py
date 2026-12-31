@@ -1,18 +1,34 @@
 import json
+import re
 import time
 
-from android_world_adapter.phone_tasks import _foreground
-from android_world_adapter.snapshot import Branch
 from handoff import Handoff
 from monitor import Monitor
 from optional_probe import diagnostic
 from probe import adb, start
 from receiver import target
+
+from android_world_adapter.phone_tasks import _foreground
+from android_world_adapter.snapshot import Branch
+from tests.callback_evidence import window
 from tests.rollout_evidence import FrameWitness, StateReads
 
 
 class EvidenceBranch(Handoff, FrameWitness, StateReads, Branch):
     experimental_target = target
+    system_touch = False
+    providers = ()
+
+    def recover_undispatched(self, size, expected, action, error, budget):
+        # Diagnostic only. Never send a blocked action to learn its destination.
+        if self.system_touch and action.type == "click":
+            with diagnostic("blocked touch"):
+                self.log(
+                    "blocked_window",
+                    frame=self.requests - 1,
+                    owner=window(adb("shell", "dumpsys input"), action.x, action.y),
+                )
+        return super().recover_undispatched(size, expected, action, error, budget)
 
     def __init__(self, parent, directory):
         super().__init__(parent, directory)
@@ -44,7 +60,31 @@ class EvidenceBranch(Handoff, FrameWitness, StateReads, Branch):
         if self.monitor and action.type in ("click", "long_press"):
             with diagnostic("attach"):
                 self.monitor.attach(_foreground(self.env))
-        return super().prepare(action, before)
+        result = super().prepare(action, before)
+        if self.system_touch and action.type == "click":
+            self.touch = None
+            with diagnostic("input channel"):
+                for package in self.providers:
+                    self.monitor.attach(package, provider=True)
+
+                def read():
+                    return "\n".join(
+                        line
+                        for line in adb("shell", "dumpsys input").splitlines()
+                        if "touchableRegion=" in line
+                    )
+
+                first = read()
+                name, pid, uid = window(first, action.x, action.y)
+                section = self.before_wm.split("Window{" + name.split()[0] + " u0 ")[
+                    1
+                ].split("Window #")[0]
+                pkg = re.search(rf"mOwnerUid={uid} .*?package=([\w.]+)", section)[1]
+                self.monitor.attach(pkg, expected_pid=pid)
+                self.touch = [first, read(), pkg]
+            if not self.touch:
+                self.exclusions.add("missing_touch_window")
+        return result
 
     def step(self, action):
         result = super().step(action)
@@ -66,6 +106,8 @@ class EvidenceBranch(Handoff, FrameWitness, StateReads, Branch):
                         "origin": self.video.origin,
                         "end": time.perf_counter(),
                     }
+                    if self.system_touch:
+                        data["touch"] = self.touch
                     with (self.side / (r["action_id"] + ".json")).open("x") as f:
                         json.dump(data, f)
         return result

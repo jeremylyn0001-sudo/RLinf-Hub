@@ -1,12 +1,13 @@
 """Single-shot experimental dispatch. This path is always excluded from training."""
 
+from split_target import proposal
+
 from android_world_adapter.click_target import (
     ClickTarget,
     contains,
     index_tree,
     resolve_click,
 )
-from split_target import proposal
 
 
 def candidate(forest, x, y):

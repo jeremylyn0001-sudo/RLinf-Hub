@@ -2,14 +2,48 @@
 
 import json
 
-from android_world_adapter.admission import digest, encode
-from attribution import responsibility
 from join import trace_ok
 from optional_probe import diagnostic
-from tests.callback_evidence import callback_id, navigation_message, trace_index
+
+from android_world_adapter.admission import digest, encode
+from tests.callback_evidence import (
+    callback_id,
+    delivery,
+    navigation_message,
+    trace_index,
+    window,
+)
+
+
+def delivered(record):
+    """A single receiving channel. Never substitute this for a callback."""
+    if not record.get("touch"):
+        return None
+    first, last, pkg = record["touch"]
+    calls = [c for c in record["calls"] if c["actuation"]]
+    if (
+        not record.get("owner")
+        or len(calls) != 1
+        or calls[0]["command"] != "tap"
+        or pkg != record["owner"]["package"]
+    ):
+        return None
+    xy = calls[0]["x"], calls[0]["y"]
+    owner = window(first, *xy)
+    if not owner or owner != window(last, *xy):
+        return None
+    pair = delivery(record["trace"], record["history"], (*owner, pkg), *xy)
+    return pair[1] if pair else None
 
 
 def linked(record, rows):
+    uid = _linked(record, rows)
+    if "touch" in record and uid != delivered(record):
+        return None
+    return uid
+
+
+def _linked(record, rows):
     calls = [c for c in record["calls"] if c["actuation"]]
     if len(calls) != 1 or not record["owner"] or calls[0]["command"] != "tap":
         return None
@@ -57,12 +91,7 @@ def proof(s):
         if not record.get("receipt") or not s._prior or not s.post:
             return None
         first, last = s.post[0], s.post[-1]
-        if (
-            not first
-            or not last
-            or responsibility(s._prior["facts"], first["facts"], last["facts"])
-            != "unchanged"
-        ):
+        if not first or not last or not s.unchanged():
             return None
         if key not in s.proofs:
             s.proofs[key] = None
